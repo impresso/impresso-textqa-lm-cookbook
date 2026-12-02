@@ -11,3 +11,4 @@ build.d/
 .env
 config.local.mk
 *.log.gz
+hf.d/

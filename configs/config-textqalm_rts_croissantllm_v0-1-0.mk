@@ -17,3 +17,6 @@ TEXTQALM_BATCH_SIZE_OPTION ?= 8
 # One LM per process: keep parallelism low on a single GPU.
 COLLECTION_JOBS ?= 1
 NEWSPAPER_JOBS ?= 1
+
+# Default provider for item-report and single-source runs.
+PROVIDER ?= RTS

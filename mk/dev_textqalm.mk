@@ -31,3 +31,27 @@ dev-sample-lm:
 .PHONY: dev-sample-lm
 
 $(call log.debug, END INCLUDE: mk/dev_textqalm.mk)
+
+# USER-VARIABLE: CI_IDS
+# Content item ids for item-report, e.g. CI_IDS="ana_media-1996-12-16-a-i0001"
+CI_IDS ?=
+ITEM_REPORT_DIR ?= $(BUILD_DIR)/reports
+# Defaults to the first id; set ITEM_REPORT_NAME for multi-item reports.
+ITEM_REPORT_NAME ?= $(firstword $(CI_IDS))
+
+#: HTML ASR quality report (timeline + token heatmap, web app links) for CI_IDS
+item-report:
+	@test -n "$(CI_IDS)" || { echo "Set CI_IDS=<content item id(s)>" >&2; exit 1; }
+	mkdir -p $(ITEM_REPORT_DIR)
+	$(PYTHON) lib/cli_textqalm_report.py \
+	  --ids $(CI_IDS) \
+	  --canonical-base s3://$(S3_BUCKET_CANONICAL)/$(PROVIDER) \
+	  --model $(TEXTQALM_MODEL_OPTION) \
+	  --medium $(TEXTQALM_MEDIUM_OPTION) \
+	  --lm-lg $(TEXTQALM_LM_LG_OPTION) \
+	  --window-size $(TEXTQALM_WINDOW_SIZE_OPTION) \
+	  --stride $(TEXTQALM_STRIDE_OPTION) \
+	  --output $(ITEM_REPORT_DIR)/$(ITEM_REPORT_NAME).html \
+	  --log-level $(LOGGING_LEVEL)
+	@echo "Report: $(ITEM_REPORT_DIR)/$(ITEM_REPORT_NAME).html"
+.PHONY: item-report

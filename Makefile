@@ -30,6 +30,7 @@ help::
 	@echo "  collection        # Run 'newspaper' for every source in the newspaper list"
 	@echo "  textqalm-target   # Score locally synced canonical audio years"
 	@echo "  test              # Run the Python unit tests"
+	@echo "  item-report       # HTML ASR quality report for CI_IDS=\"id1 id2\" (PROVIDER=RTS)"
 	@echo "  dev-sample-lm     # Score local *_unsegmented.txt transcripts (RADIO_DATA=...)"
 
 .DEFAULT_GOAL := help

@@ -71,6 +71,17 @@ Each output line has `id`, `ts`, `model_id`, `textqa_run_id`, `lm_lg`, `medium`,
 `nll_p90`, `num_tokens`, plus Tier 1 heuristics. Items that were not scored have
 `qa_score: null` and a `skip_reason` (`too_short`, `issue_lg=..`).
 
+## Item Reports
+
+HTML ASR quality report for one or more content items: a window timeline and a token
+heatmap of the full transcript, each card linked to the item in the Impresso web app.
+
+```bash
+make item-report CFG=configs/config-textqalm_rts_croissantllm_v0-1-0.mk \
+  CI_IDS="ana_media-1996-12-16-a-i0001"
+# -> build.d/reports/ana_media-1996-12-16-a-i0001.html
+```
+
 ## Development: Local Plain-Text Transcripts
 
 The `impresso-textqa-lm` CLI scores local `*_unsegmented.txt` files or JSONL, with an
