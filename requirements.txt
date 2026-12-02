@@ -1,0 +1,3 @@
+# Install order: the cookbook helper package (submodule), then this package.
+-e ./cookbook/lib
+-e .[dev]
