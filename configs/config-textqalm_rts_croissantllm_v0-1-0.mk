@@ -1,5 +1,6 @@
-# textqa-lm on RTS canonical radio (French), CroissantLLM, staging buckets.
-S3_BUCKET_CANONICAL ?= 111-canonical-staging
+# textqa-lm on RTS canonical radio (French), CroissantLLM.
+# Reads production canonical (112-canonical-final), writes to the staging processed bucket.
+S3_BUCKET_CANONICAL ?= 112-canonical-final
 S3_PREFIX_NEWSPAPERS_TO_PROCESS_BUCKET ?= $(S3_BUCKET_CANONICAL)
 NEWSPAPER_FNMATCH ?= RTS/*
 CANONICAL_INPUT_KIND ?= audios
