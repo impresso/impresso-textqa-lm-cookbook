@@ -9,7 +9,7 @@ Unlike OCR, ASR and VLM outputs almost always consist of valid dictionary words,
 This pipeline combines three layers:
 1. **Tier 1 — Fast CPU Heuristics** ([heuristics.py](src/impresso_textqa_lm/heuristics.py)):
    - Unicode `NFKC` normalization, typographic apostrophe unification (`’` → `'`), and French detokenization cleanup (`d 'Avignon` / `d' accorder` → `d'Avignon`, ` ,` → `,`).
-   - `compression_ratio` (zlib), `distinct_2` / `distinct_3`, and **contiguous repetition-loop detection** (any 2–8 word phrase repeated ≥ 3 times in a row).
+   - `compression_ratio` (zlib), `distinct_2` / `distinct_3`, and **contiguous repetition-loop detection** (any 2–8 word phrase with ≥ 2 distinct words occurring ≥ 3 times in a row; single-word stutters are ignored).
    - `hallucination_flag` for common French Whisper/ASR silence boilerplate.
 2. **Tier 2 — Batched 1-Pass Causal LM Scorer** ([scorer.py](src/impresso_textqa_lm/scorer.py)):
    - Uses a **base** French-capable causal LM (default: `croissantllm/CroissantLLMBase`; alternatives: `utter-project/EuroLLM-1.7B`).

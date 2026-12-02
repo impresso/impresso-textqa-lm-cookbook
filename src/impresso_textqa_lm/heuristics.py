@@ -26,7 +26,7 @@ _RE_FR_HYPHEN = re.compile(r"([A-Za-zÀ-ÖØ-öø-ÿ])\s+-(?=[A-Za-zÀ-ÖØ-öø
 _RE_SPACE_BEFORE_PUNCT = re.compile(r"\s+([,\.])")
 _RE_WHITESPACE = re.compile(r"\s+")
 _RE_WORDS = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ0-9]+(?:['’\-][A-Za-zÀ-ÖØ-öø-ÿ0-9]+)*")
-# Any 2-8 word phrase repeated 3+ times consecutively (e.g., "du Champ de oiseaux" x4).
+# Any 2-8 word phrase occurring 3+ times consecutively (e.g., "du Champ de oiseaux" x4).
 _RE_CONTIGUOUS_REPEAT = re.compile(
     r"\b([A-Za-zÀ-ÖØ-öø-ÿ0-9']+(?:\s+[A-Za-zÀ-ÖØ-öø-ÿ0-9']+){1,7})(?:\s+\1){2,}\b",
     re.IGNORECASE,
@@ -74,8 +74,16 @@ def detect_hallucinations(text: str) -> List[str]:
 
 
 def detect_contiguous_repeats(text: str) -> List[str]:
-    """Return contiguous 2-8 word phrases repeated 3+ times in a row."""
-    return [m.group(1) for m in _RE_CONTIGUOUS_REPEAT.finditer(text)]
+    """Return 2-8 word phrases occurring 3+ times in a row.
+
+    The phrase must contain at least two distinct words: a single-word stutter
+    ("gros gros gros gros") is spoken emphasis or hesitation, not an ASR loop.
+    """
+    return [
+        m.group(1)
+        for m in _RE_CONTIGUOUS_REPEAT.finditer(text)
+        if len({w.lower() for w in m.group(1).split()}) >= 2
+    ]
 
 
 @dataclass

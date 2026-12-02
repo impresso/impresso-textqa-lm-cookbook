@@ -20,6 +20,15 @@ def test_contiguous_repeat_loop():
     assert heur.repeat_loop_count == 1
 
 
+def test_repeat_loop_ignores_single_word_stutter_and_two_occurrences():
+    stutter = "Gros gros gros gros gros gros gros Angelo, son sentiment de messagerie."
+    assert compute_heuristics(stutter).repeat_loop_flag is False
+    twice = "du Champ de oiseaux du Champ de oiseaux et puis la Guadeloupe."
+    assert compute_heuristics(twice).repeat_loop_flag is False
+    three = "le Conseil fédéral le Conseil fédéral le Conseil fédéral a décidé."
+    assert compute_heuristics(three).repeat_loop_flag is True
+
+
 def test_compression_ratio_detects_repetition():
     normal = "Bonjour mesdames et messieurs, voici les nouvelles du jour à Genève et à Paris."
     loop = "Merci beaucoup. " * 40
