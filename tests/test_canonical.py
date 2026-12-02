@@ -108,3 +108,12 @@ def test_cli_textqalm_heuristics_only(tmp_path):
     assert rows[CI1]["textqa_run_id"] == "test-run" and rows[CI1]["qa_score"] is None
     assert rows[CI2]["skip_reason"] == "issue_lg=de"
     assert rows["ana_media-1975-11-08-a-i0003"]["skip_reason"] == "too_short"
+
+
+def test_report_links_impresso_app(tmp_path):
+    from impresso_textqa_lm.visualize import render_html_report
+
+    out = render_html_report(
+        [{"ci_id": CI1, "qa_score": 0.9, "qa_band": "high", "bpb": 0.7}], tmp_path / "r.html"
+    )
+    assert f"https://dev.impresso-project.ch/app/audio-content-item/{CI1}" in out.read_text()

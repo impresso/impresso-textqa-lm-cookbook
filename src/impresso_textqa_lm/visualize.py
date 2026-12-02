@@ -117,6 +117,17 @@ def _render_token_heatmap(tokens: Sequence[TokenScore], smooth_window: int = 3) 
     return "".join(parts)
 
 
+# Impresso web app page of an audio (radio) content item.
+IMPRESSO_AUDIO_APP_URL = "https://dev.impresso-project.ch/app/audio-content-item/{ci_id}"
+
+
+def impresso_app_url(ci_id: str, medium: str = "radio") -> str | None:
+    """Return the Impresso web app URL for a content item, or None if unknown."""
+    if medium == "radio":
+        return IMPRESSO_AUDIO_APP_URL.format(ci_id=ci_id)
+    return None
+
+
 def render_html_report(items: Sequence[Dict[str, Any]], output_path: str | Path) -> Path:
     """Render a standalone HTML report with timeline sparklines and token surprisal heatmaps."""
     cards: List[str] = []
@@ -130,6 +141,14 @@ def render_html_report(items: Sequence[Dict[str, Any]], output_path: str | Path)
         bpb_max = item.get("bpb_max_window", bpb)
         windows: List[WindowScore] = item.get("windows") or []
         tokens: List[TokenScore] = item.get("tokens") or []
+        app_url = item.get("app_url") or impresso_app_url(
+            str(item.get("ci_id", "")), str(item.get("medium", "radio"))
+        )
+        title_html = (
+            f'<a href="{html.escape(app_url)}" target="_blank" rel="noopener">{ci_id}</a>'
+            if app_url
+            else ci_id
+        )
 
         flags_html = "".join(
             f'<span class="flag-badge">{html.escape(f)}</span>' for f in qa_flags
@@ -141,7 +160,7 @@ def render_html_report(items: Sequence[Dict[str, Any]], output_path: str | Path)
             f"""
             <section class="card">
               <div class="card-header">
-                <h2>{ci_id}</h2>
+                <h2>{title_html}</h2>
                 <div class="metrics">
                   <span class="pill band-{html.escape(qa_band)}">QA {qa_score:.3f} ({html.escape(qa_band)})</span>
                   <span class="metric">BPB <b>{bpb:.3f}</b></span>
