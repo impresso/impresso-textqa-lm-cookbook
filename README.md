@@ -41,8 +41,8 @@ pipelines score the same text per `id`. Canonical pages are not supported yet.
 ## Setup
 
 ```bash
-git clone --recursive <this repo>
-cd impresso-textqa-lm
+git clone --recursive https://github.com/impresso/impresso-textqa-lm-cookbook.git
+cd impresso-textqa-lm-cookbook
 python3.11 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt     # cookbook/lib + this package (editable, with dev deps)
 cp dotenv.sample .env               # S3 credentials: SE_ACCESS_KEY, SE_SECRET_KEY, SE_HOST_URL
