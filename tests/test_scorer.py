@@ -165,3 +165,30 @@ def test_byte_fallback_keeps_split_character_together():
     assert [w.num_tokens for w in windows] == [257, 257]
     assert [w.text for w in windows] == [text[:256], text[255:]]
     assert [w.bpb for w in windows] == [1.0, 1.0]
+
+
+@pytest.mark.parametrize(
+    "length,first,size,stride",
+    [(2, 1, 2, 1), (8, 1, 8, 4), (21, 3, 8, 7), (513, 20, 512, 256), (44, 30, 8, 4)],
+)
+def test_inference_plan_covers_target_once(length, first, size, stride):
+    windows = scorer.plan_inference_windows(length, first, size, stride)
+    predictions = []
+    for window in windows:
+        assert window.begin < window.target_start < window.end <= length
+        assert window.end - window.begin <= size
+        shifted_targets = range(window.begin + 1, window.end)
+        predictions.extend(shifted_targets[window.prediction_slice])
+    assert predictions == list(range(first, length))
+
+
+def test_loss_summary_needs_no_model():
+    losses = [math.log(2), math.log(4)]
+    summary = scorer.summarize_losses(
+        "test", "aé", [0, 1, 2], losses, return_tokens=True
+    )
+    assert summary.bpb == 1
+    assert summary.ppl == pytest.approx(math.sqrt(8), abs=0.001)
+    assert [token.text for token in summary.tokens] == ["a", "é"]
+    with pytest.raises(RuntimeError, match="coverage"):
+        scorer.summarize_losses("test", "aé", [0, 1, 2], losses[:1])

@@ -3,13 +3,14 @@
 import hashlib
 import json
 import os
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from botocore.exceptions import ClientError
 from impresso_cookbook import parse_s3_path
 
 from impresso_textqa_lm import calibration
+from impresso_textqa_lm.assessment import ScoringConfig
 from impresso_textqa_lm.scorer import resolve_device, resolve_dtype
 
 
@@ -17,36 +18,52 @@ def digest(data):
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
-def run_config(o):
+def pin_revision(config: ScoringConfig) -> ScoringConfig:
     """Pin both loaders to the same resolved Hub snapshot before inference."""
     from transformers.utils.hub import cached_file, extract_commit_hash
 
-    config = cached_file(o.model, "config.json", revision=o.revision)
-    revision = extract_commit_hash(config, None)
+    snapshot = cached_file(config.model, "config.json", revision=config.revision)
+    revision = extract_commit_hash(snapshot, None)
     if not revision:
         raise ValueError("Publishing requires a versioned Hugging Face model snapshot")
-    o.revision = revision
-    device = resolve_device(o.device)
+    return replace(config, revision=revision)
+
+
+def run_config(run_id: str, scoring: ScoringConfig) -> dict:
+    """Describe the same resolved scoring settings passed to the assessor."""
+    if not scoring.revision:
+        raise ValueError("Publication requires a pinned revision")
+    device = resolve_device(scoring.device)
     package = Path(calibration.__file__).parent
     sources = [
         package / f"{name}.py"
-        for name in ("canonical", "heuristics", "calibration", "prefix", "scorer")
+        for name in (
+            "assessment",
+            "canonical",
+            "heuristics",
+            "calibration",
+            "prefix",
+            "scorer",
+        )
     ]
     sources.append(Path(__file__).with_name("cli_textqalm.py"))
     return {
-        "run_id": o.run_id,
-        "model": o.model,
-        "model_revision": revision,
-        "tokenizer_revision": revision,
+        "run_id": run_id,
+        "model": scoring.model,
+        "model_revision": scoring.revision,
+        "tokenizer_revision": scoring.revision,
         "device": device,
-        "dtype": str(resolve_dtype(device, o.dtype)),
-        "medium": o.medium,
-        "lm_lg": o.lm_lg,
-        "min_words": o.min_words,
-        "window_size": o.window_size,
-        "stride": o.stride,
-        "batch_size": o.batch_size,
-        "normalization": {"unicode": "NFKC", "fix_french_spacing": True},
+        "dtype": str(resolve_dtype(device, scoring.dtype)),
+        "medium": scoring.medium,
+        "lm_lg": scoring.lm_lg,
+        "min_words": scoring.min_words,
+        "window_size": scoring.window_size,
+        "stride": scoring.stride,
+        "batch_size": scoring.batch_size,
+        "normalization": {
+            "unicode": "NFKC",
+            "fix_french_spacing": scoring.fix_french_spacing,
+        },
         "calibration": asdict(calibration.CalibrationConfig()),
         "source_sha256": {
             p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sources
@@ -64,14 +81,14 @@ def optional_object(method, **kwargs):
 
 
 class Publication:
-    def __init__(self, client, o):
+    def __init__(self, client, o, scoring: ScoringConfig):
         self.client = client
         self.bucket, self.key = parse_s3_path(o.publish)
         root, sep, _ = self.key.partition(f"/{o.run_id}/")
         if not sep or not o.run_id:
             raise ValueError("Publication path must contain the run ID")
         self.prefix = root + sep
-        self.config = run_config(o)
+        self.config = run_config(o.run_id, scoring)
         self.options = o
         self.inputs = self.input_digest()
         self.metadata = {

@@ -15,19 +15,25 @@ from botocore.exceptions import ClientError
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 import cli_textqalm as cli
-from textqalm_run import Publication
+from textqalm_run import Publication, pin_revision
+
+from impresso_textqa_lm.assessment import ScoringConfig
+from impresso_textqa_lm.prefix import build_prefix
+from impresso_textqa_lm.scorer import InsufficientEvidence
 
 
 def processor(target, *inputs):
-    return cli.TextQALMProcessor(
-        cli.parse_arguments(["--infile", *map(str, inputs), "--outfile", str(target)])
+    args = cli.parse_arguments(
+        ["--infile", *map(str, inputs), "--outfile", str(target)]
     )
+    return cli.TextQALMProcessor(args, ScoringConfig.from_args(args))
 
 
-def test_empty_prefix_is_fatal_even_with_other_inputs(monkeypatch):
-    monkeypatch.setattr(cli, "yield_s3_objects", lambda bucket, prefix: iter([]))
+def test_empty_prefix_is_fatal_even_with_other_inputs():
     with pytest.raises(FileNotFoundError, match="missing"):
-        cli.expand_inputs(["a.jsonl.bz2", "s3://bucket/missing"])
+        cli.expand_inputs(
+            ["a.jsonl.bz2", "s3://bucket/missing"], lambda bucket, prefix: iter([])
+        )
 
 
 @pytest.mark.parametrize("data", ["", '{"s":[{"u":[]}]}', "invalid"])
@@ -170,41 +176,41 @@ def run(tmp_path, monkeypatch):
     return Store(), args
 
 
+def publication(store, args):
+    return Publication(store, args, pin_revision(ScoringConfig.from_args(args)))
+
+
 def test_manifest_and_reuse(run):
     store, args = run
-    pub = Publication(store, args)
+    pub = publication(store, args)
     assert not pub.reusable() and not store.objects
     path = Path(args.outfile)
     path.write_bytes(b"archive")
     pub.publish(path, "time")
     manifest = json.loads(store.objects["textqalm/run/_run.json"][0])
     config = manifest["config"]
-    assert (
-        config["model_revision"]
-        == config["tokenizer_revision"]
-        == args.revision
-        == "a" * 40
-    )
+    assert config["model_revision"] == config["tokenizer_revision"] == "a" * 40
     assert config["normalization"]["unicode"] == "NFKC"
     assert config["calibration"]["bpb_midpoint"] == 1.25
-    assert "scorer.py" in config["source_sha256"]
-    assert Publication(store, args).reusable()
+    assert args.revision is None
+    assert {"assessment.py", "scorer.py"} <= config["source_sha256"].keys()
+    assert publication(store, args).reusable()
     args.medium = "none"
     with pytest.raises(ValueError, match="Incompatible"):
-        Publication(store, args).reusable()
+        publication(store, args).reusable()
     args.medium = "radio"
     store.etag = "corrected"
     with pytest.raises(ValueError, match="Stale"):
-        Publication(store, args).reusable()
+        publication(store, args).reusable()
     store.etag = "first"
     os.utime(args.audio_stamp, (100, 100))
     with pytest.raises(ValueError, match="Stale"):
-        Publication(store, args).reusable()
+        publication(store, args).reusable()
 
 
 def test_legacy_and_changed_inputs_fail_closed(run):
     store, args = run
-    pub = Publication(store, args)
+    pub = publication(store, args)
     store.objects[pub.key] = (b"legacy", {})
     with pytest.raises(ValueError, match="provenance"):
         pub.reusable()
@@ -293,7 +299,7 @@ def test_report_matches_canonical_eligibility_and_scoring(tmp_path, monkeypatch)
             for key, text in zip(ids, ["", long_text, "court", long_text])
         ]
     }
-    monkeypatch.setattr(report, "expand_inputs", lambda paths: ["audio"])
+    monkeypatch.setattr(report, "expand_inputs", lambda paths, list_objects: ["audio"])
     monkeypatch.setattr(
         report,
         "_open",
@@ -313,9 +319,7 @@ def test_report_matches_canonical_eligibility_and_scoring(tmp_path, monkeypatch)
         windows=[WindowScore(0, 0.8, 4, 80, long_text)],
     )
     monkeypatch.setattr(
-        cli.TextQALMProcessor,
-        "load_scorer",
-        lambda self: setattr(self, "scorer", model),
+        "impresso_textqa_lm.assessment.CausalLMScorer", lambda **kw: model
     )
     target = tmp_path / "report.html"
     report.main(["--ids", *ids, "--output", str(target)])
@@ -324,7 +328,7 @@ def test_report_matches_canonical_eligibility_and_scoring(tmp_path, monkeypatch)
         assert f"Skipped ({reason})" in html
     model.score.assert_called_once_with(
         long_text,
-        prefix=cli.build_prefix("radio", "fr", "j_midi", 1940),
+        prefix=build_prefix("radio", "fr", "j_midi", 1940),
         return_windows=True,
         return_tokens=True,
     )
@@ -338,11 +342,34 @@ def test_report_matches_canonical_eligibility_and_scoring(tmp_path, monkeypatch)
 
 def test_insufficient_evidence_is_a_skip_but_inference_failure_propagates(tmp_path):
     worker = processor(tmp_path / "out", "audio")
-    worker.scorer = Mock()
-    worker.scorer.score.side_effect = [cli.InsufficientEvidence(), FloatingPointError()]
+    worker.assessor.scorer = Mock()
+    worker.assessor.scorer.score.side_effect = [
+        InsufficientEvidence(),
+        FloatingPointError(),
+    ]
     item = {"id": "j_midi-1940-08-27-a-i0001", "ft": "mot " * 21}
     row = worker.score_item(item)
     assert row["qa_score"] is None and row["skip_reason"] == "insufficient_evidence"
     assert worker.stats["insufficient_evidence"] == 1
     with pytest.raises(FloatingPointError):
         worker.score_item(item)
+
+
+def test_published_revision_reaches_scorer_without_mutating_args(run, monkeypatch):
+    store, args = run
+    args.revision = "main"
+    model_factory = Mock()
+    monkeypatch.setattr("impresso_textqa_lm.assessment.CausalLMScorer", model_factory)
+    monkeypatch.setattr(cli, "parse_arguments", lambda _: args)
+    monkeypatch.setattr(cli, "get_s3_client", lambda: store)
+
+    def check_run(worker, publication):
+        assert worker.assessor.scorer is model_factory.return_value
+        revision = model_factory.call_args.kwargs["revision"]
+        assert revision == publication.config["model_revision"] == "a" * 40
+        assert revision == publication.config["tokenizer_revision"]
+
+    monkeypatch.setattr(cli.TextQALMProcessor, "run", check_run)
+    cli.main([])
+    model_factory.assert_called_once()
+    assert args.revision == "main"

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import html
 import math
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Dict, List, Sequence, Tuple
+from typing import Any
 
-from .heuristics import FR_HALLUCINATION_PATTERNS, _RE_CONTIGUOUS_REPEAT
+from .assessment import Assessment
+from .heuristics import _RE_CONTIGUOUS_REPEAT, FR_HALLUCINATION_PATTERNS
 from .scorer import TokenScore, WindowScore
 
 
@@ -24,8 +26,8 @@ def _nll_bg_color(nll: float) -> str:
     return f"rgba(239, 68, 68, {alpha})"
 
 
-def _find_flagged_char_spans(text: str) -> List[Tuple[int, int, str]]:
-    spans: List[Tuple[int, int, str]] = []
+def _find_flagged_char_spans(text: str) -> list[tuple[int, int, str]]:
+    spans: list[tuple[int, int, str]] = []
     for m in _RE_CONTIGUOUS_REPEAT.finditer(text):
         spans.append((m.start(), m.end(), "repetition_loop"))
     for pat in FR_HALLUCINATION_PATTERNS:
@@ -34,7 +36,9 @@ def _find_flagged_char_spans(text: str) -> List[Tuple[int, int, str]]:
     return spans
 
 
-def _render_timeline_svg(windows: Sequence[WindowScore], threshold: float = 1.50) -> str:
+def _render_timeline_svg(
+    windows: Sequence[WindowScore], threshold: float = 1.50
+) -> str:
     if len(windows) < 2:
         return ""
     width, height = 760, 120
@@ -85,14 +89,14 @@ def _render_token_heatmap(tokens: Sequence[TokenScore], smooth_window: int = 3) 
     # Centered rolling average NLL (default 3 tokens) to suppress isolated content-word spikes
     n = len(tokens)
     half = smooth_window // 2
-    smoothed_nlls: List[float] = []
+    smoothed_nlls: list[float] = []
     for i in range(n):
         lo = max(0, i - half)
         hi = min(n, i + half + 1)
         vals = [tokens[j].nll for j in range(lo, hi)]
         smoothed_nlls.append(sum(vals) / len(vals))
 
-    parts: List[str] = []
+    parts: list[str] = []
     cursor = 0
     for tok, smooth_nll in zip(tokens, smoothed_nlls):
         start = cursor
@@ -112,13 +116,17 @@ def _render_token_heatmap(tokens: Sequence[TokenScore], smooth_window: int = 3) 
         if flag_kind:
             title += f" | {flag_kind}"
         escaped = html.escape(tok.text)
-        parts.append(f'<span class="{cls}" style="background:{bg}" title="{title}">{escaped}</span>')
+        parts.append(
+            f'<span class="{cls}" style="background:{bg}" title="{title}">{escaped}</span>'
+        )
 
     return "".join(parts)
 
 
 # Impresso web app page of an audio (radio) content item.
-IMPRESSO_AUDIO_APP_URL = "https://dev.impresso-project.ch/app/audio-content-item/{ci_id}"
+IMPRESSO_AUDIO_APP_URL = (
+    "https://dev.impresso-project.ch/app/audio-content-item/{ci_id}"
+)
 
 
 def impresso_app_url(ci_id: str, medium: str = "radio") -> str | None:
@@ -128,9 +136,29 @@ def impresso_app_url(ci_id: str, medium: str = "radio") -> str | None:
     return None
 
 
-def render_html_report(items: Sequence[Dict[str, Any]], output_path: str | Path) -> Path:
+def report_item(ci_id: str, result: Assessment, medium: str = "radio") -> dict:
+    """Keep token and window objects for rendering without serializing them to JSON."""
+    item = {"ci_id": ci_id, "medium": medium}
+    if result.skip_reason:
+        return {**item, "qa_score": None, "skip_reason": result.skip_reason}
+    lm = result.lm
+    assert lm is not None and result.qa is not None
+    return {
+        **item,
+        **result.qa.to_dict(),
+        "bpb": lm.bpb,
+        "ppl": lm.ppl,
+        "bpb_max_window": lm.bpb_max_window,
+        "windows": lm.windows,
+        "tokens": lm.tokens,
+    }
+
+
+def render_html_report(
+    items: Sequence[dict[str, Any]], output_path: str | Path
+) -> Path:
     """Render a standalone HTML report with timeline sparklines and token surprisal heatmaps."""
-    cards: List[str] = []
+    cards: list[str] = []
     for item in items:
         ci_id = html.escape(str(item.get("ci_id", "unknown")))
         qa_score = item.get("qa_score", 0.0)
@@ -139,8 +167,8 @@ def render_html_report(items: Sequence[Dict[str, Any]], output_path: str | Path)
         bpb = item.get("bpb", 0.0)
         ppl = item.get("ppl", 0.0)
         bpb_max = item.get("bpb_max_window", bpb)
-        windows: List[WindowScore] = item.get("windows") or []
-        tokens: List[TokenScore] = item.get("tokens") or []
+        windows: list[WindowScore] = item.get("windows") or []
+        tokens: list[TokenScore] = item.get("tokens") or []
         app_url = item.get("app_url") or impresso_app_url(
             str(item.get("ci_id", "")), str(item.get("medium", "radio"))
         )

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Write an HTML ASR quality report (timeline + token heatmap) for content items.
 
 Each content item is read from canonical audio records on S3, scored with the same
@@ -18,12 +17,17 @@ import logging
 import sys
 from collections import defaultdict
 
-from cli_textqalm import TextQALMProcessor, add_scoring_arguments, expand_inputs
-from impresso_cookbook import get_transport_params, setup_logging  # type: ignore
+from impresso_cookbook import get_transport_params, setup_logging, yield_s3_objects  # type: ignore
 from smart_open import open as smart_open  # type: ignore
 
-from impresso_textqa_lm.canonical import iter_content_items, load_issue_metadata
-from impresso_textqa_lm.visualize import render_html_report
+from impresso_textqa_lm.assessment import Assessor, ScoringConfig
+from impresso_textqa_lm.canonical import (
+    add_scoring_arguments,
+    expand_inputs,
+    iter_content_items,
+    load_issue_metadata,
+)
+from impresso_textqa_lm.visualize import render_html_report, report_item
 
 log = logging.getLogger(__name__)
 
@@ -38,7 +42,6 @@ def parse_arguments(args: list[str] | None = None) -> argparse.Namespace:
     )
     p.add_argument("--output", required=True, help="HTML file to write")
     add_scoring_arguments(p)
-    p.set_defaults(heuristics_only=False, run_id=None)
     p.add_argument(
         "--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"]
     )
@@ -69,7 +72,7 @@ def load_items(base: str, ids: list[str]) -> dict[str, dict]:
         root = f"{base.rstrip('/')}/{source}"
         with _open(f"{root}/issues/{source}-{year}-issues.jsonl.bz2") as fh:
             meta = load_issue_metadata(fh)
-        files = expand_inputs([f"{root}/audios/{source}-{year}"])
+        files = expand_inputs([f"{root}/audios/{source}-{year}"], yield_s3_objects)
         for item in iter_content_items(files, "audios", _open, meta):
             if item["id"] in year_ids:
                 records[item["id"]] = item
@@ -87,12 +90,21 @@ def main(args: list[str] | None = None) -> None:
         log.error("Nothing to report")
         sys.exit(1)
 
-    processor = TextQALMProcessor(o)
+    assessor = Assessor(ScoringConfig.from_args(o))
     items = []
     for ci_id in o.ids:
         if ci_id not in records:
             continue
-        record = processor.score_item(records[ci_id], diagnostics=True)
+        item = records[ci_id]
+        source, year = split_id(ci_id)
+        result = assessor.assess(
+            item["ft"],
+            language=item.get("lg"),
+            source=source,
+            year=year,
+            diagnostics=True,
+        )
+        record = report_item(ci_id, result, o.medium)
         if record["qa_score"] is None:
             log.info("%s skipped (%s)", ci_id, record["skip_reason"])
         else:
@@ -103,7 +115,7 @@ def main(args: list[str] | None = None) -> None:
                 record["qa_band"],
                 record["bpb"],
             )
-        items.append({"ci_id": ci_id, **record})
+        items.append(record)
     render_html_report(items, o.output)
     log.info("Wrote %s (%d items)", o.output, len(items))
 

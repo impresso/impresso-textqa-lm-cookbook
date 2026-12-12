@@ -2,7 +2,7 @@
 
 12 December 2026 · Review baseline `0e08c31` · Cookbook `ee5011d` · Run `textqalm-bpb-croissantllm_v0-1-0`
 
-**Sections 1, 2 and 4.1 are implemented in the working tree.** All 50 tests passed locally, including the cached Croissant tokenizer test. Calibration thresholds and penalties are unchanged. The next step is the paired comparison in Section 4.2. Section 3 and the calibration evaluation in Section 4.3 remain open.
+**Sections 1, 2 and 4.1 are implemented in the working tree.** All 64 tests passed locally, including the cached Croissant tokenizer test. Calibration thresholds and penalties are unchanged. The next step is the paired comparison in Section 4.2. Section 3 and the calibration evaluation in Section 4.3 remain open.
 
 **Keep `v0-1-0` as the baseline.** Its archives predate the run manifest. The guarded pipeline refuses to extend that run. Set `RUN_VERSION_TEXTQALM` to a fresh version for new processing, as described in the [README](README.md#running-the-pipeline).
 
@@ -20,10 +20,10 @@ The original 16 tests passed at the review baseline. The review included offline
 | Original risk | Implemented behavior |
 |---|---|
 | Switching providers reused the previous source list. | [INA](configs/config-textqalm_ina_croissantllm_v0-1-0.mk) and [RTS](configs/config-textqalm_rts_croissantllm_v0-1-0.mk) now default to separate inventories. Explicit `NEWSPAPERS_TO_PROCESS_FILE` overrides still take precedence. |
-| Missing inputs could silently omit a year or publish an empty archive. | [Make](mk/processing_textqalm.mk) checks requested year stamps. The [canonical CLI](lib/cli_textqalm.py#L226) rejects empty prefixes and zero extracted items, stages output and checks the record count before upload. Years with every item explicitly skipped remain valid. Heuristics-only output stays local. |
-| Different configurations or corrected issue languages could silently reuse old results. | [Run provenance](lib/textqalm_run.py#L20) records the resolved model and tokenizer revision, scoring settings, normalization, calibration, source hashes and Make Git version in `_run.json`. [Reuse checks](lib/textqalm_run.py#L135) compare configuration and annual input fingerprints, including the issue ETag and synced audio timestamp. A mismatch requires a new run version. S3 writes use conditional creation. |
+| Missing inputs could silently omit a year or publish an empty archive. | [Make](mk/processing_textqalm.mk) checks requested year stamps. The [canonical CLI](lib/cli_textqalm.py#L169) rejects empty prefixes and zero extracted items, stages output and checks the record count before upload. Years with every item explicitly skipped remain valid. Heuristics-only output stays local. |
+| Different configurations or corrected issue languages could silently reuse old results. | [Run provenance](lib/textqalm_run.py#L32) records the resolved model and tokenizer revision, scoring settings, normalization, calibration, source hashes and Make Git version in `_run.json`. [Reuse checks](lib/textqalm_run.py#L152) compare configuration and annual input fingerprints, including the issue ETag and synced audio timestamp. A mismatch requires a new run version. S3 writes use conditional creation. |
 | An existing sync marker prevented output refresh. | [Cleanup](mk/sync_textqalm.mk#L26) now runs through `clean-sync-output`. The `resync-output` target clears the selected local output directory and recreates stamps from S3. |
-| Sections without usable tokens disappeared from coverage counts. | [Extraction](src/impresso_textqa_lm/canonical.py#L28) retains observed IDs across records. The CLI emits `empty_text` only if the merged transcript is empty. Logs count extracted and scored items and skips by reason. IDs appearing only in issue metadata remain excluded. |
+| Sections without usable tokens disappeared from coverage counts. | [Extraction](src/impresso_textqa_lm/canonical.py#L66) retains observed IDs across records. The CLI emits `empty_text` only if the merged transcript is empty. Logs count extracted and scored items and skips by reason. IDs appearing only in issue metadata remain excluded. |
 
 ### Verification
 
@@ -75,7 +75,7 @@ Both estimates concern the same 945 items. This exploratory association warrants
 - The baseline returned QA **0.996** for a prefixed `Bonjour` with no scored windows. Fewer than two target tokens now produce `insufficient_evidence` and a null canonical score.
 - NaN BPB previously produced QA **1.0**. Non-finite losses and calibration inputs now fail explicitly. A numeric zero remains valid.
 - Equal window size and stride scored only 19 of 21 tokens at 8/8, compared with all 21 at 8/4. The scorer now requires `window_size >= 2` and `0 < stride < window_size`.
-- The [item report](lib/cli_textqalm_report.py) uses the [collection processor](lib/cli_textqalm.py) with issue language and the configured word minimum. Skipped items show their reason. A read-only S3 check of the same RTS/j_midi item as Section 1 yielded QA 0.589 and BPB 1.1703, compared with QA 0.590 in the earlier sandbox run. Only a temporary local report was created.
+- The [item report](lib/cli_textqalm_report.py) uses the same [assessment logic](src/impresso_textqa_lm/assessment.py) as the collection CLI with issue language and the configured word minimum. Skipped items show their reason. A read-only S3 check of the same RTS/j_midi item as Section 1 yielded QA 0.589 and BPB 1.1703, compared with QA 0.590 in the earlier sandbox run. Only a temporary local report was created.
 
 ## 3. Interpret quality scores conservatively
 
@@ -90,6 +90,20 @@ Inspect flagged passages against audio before changing the penalty. Record repea
 1. **Scorer regression tests — completed.** [Deterministic model tests](tests/test_scorer.py) cover exact target losses, batch sizes, prefix separation, Unicode offsets, finite losses and tail handling. The offline Croissant test skips when the tokenizer is absent from the project cache. [Calibration](tests/test_calibration.py) and [collection tests](tests/test_collection.py) cover invalid evidence and report parity.
 2. **Compare paired results under a new run ID.** Keep calibration fixed initially. Sample both providers, several decades, short and long transcripts, boundary cases and flagged items. Track ID coverage, skip reasons, BPB and score differences, band changes, noise flags and source-year means. Review the largest changes in context.
 3. **Evaluate calibration separately.** Use manually corrected transcripts and human usability ratings. Compare ranking against WER/CER and assess band reliability by provider, genre and duration. Establish separate evidence before applying French radio thresholds to other models, languages or media.
+
+### Refactor verification
+
+The collection CLI, item report and standalone CLI share a structured assessment result.
+Each CLI retains its own output and skip policy. Model revision resolution returns a
+frozen configuration, and the manifest now hashes `assessment.py`. This requires a
+new run version for publication.
+
+Compared with commit `c713507`, the refactored code produced identical JSON records
+apart from timestamps and byte-identical HTML in both reporting paths. The check
+used cached CroissantLLMBase weights on CPU, two RTS/j_midi transcripts from 1940
+and 1993, and three synthetic inputs covering language mismatch, short text and empty
+text. This verifies the refactor on a small sample. Section 4.2 still calls for
+a broader comparison against the original scoring baseline.
 
 ### Local verification commands
 

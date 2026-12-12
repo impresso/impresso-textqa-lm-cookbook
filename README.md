@@ -106,11 +106,15 @@ transcript tokens). Non-finite losses stop processing before publication.
 An observed content-item ID gets `empty_text` only if all of its merged audio
 sections lack usable text. Issue-only IDs are excluded.
 
+The run manifest includes the source hash of `assessment.py`. Use a fresh
+`RUN_VERSION_TEXTQALM` after this refactor, even when scores match an earlier run.
+
 ## Item Reports
 
 HTML ASR quality report for one or more content items: a window timeline and a token
 heatmap of the full transcript, each card linked to the item in the Impresso web app.
-The report uses the collection processor and shows a skip reason for excluded items.
+The report and collection CLI share [item assessment](src/impresso_textqa_lm/assessment.py).
+The report shows a skip reason for excluded items.
 Use the same Make settings and model revision as the run being investigated.
 The maximum BPB label and timeline tooltips show diagnostic span lengths.
 
