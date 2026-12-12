@@ -23,7 +23,7 @@ TEXTQALM_BATCH_SIZE_OPTION ?= 8
 TEXTQALM_WINDOW_SIZE_OPTION ?= 512
 TEXTQALM_STRIDE_OPTION ?= 256
 TEXTQALM_MIN_WORDS_OPTION ?= 20
-# e.g. --device cuda / --dtype bf16 / --heuristics-only
+# e.g. --device cuda / --dtype bf16
 TEXTQALM_EXTRA_OPTION ?=
 
 processing-target :: textqalm-target
@@ -35,11 +35,20 @@ LOCAL_TEXTQALM_FILES := \
   $(call log.debug, LOCAL_TEXTQALM_FILES)
 
 #: Score all locally synced canonical audio years with the LM
-textqalm-target: $(LOCAL_TEXTQALM_FILES)
-.PHONY: textqalm-target
+textqalm-target: check-textqalm-input $(LOCAL_TEXTQALM_FILES)
+.PHONY: textqalm-target check-textqalm-input
 
-# FILE-RULE: one newspaper-year of canonical audios
-$(LOCAL_PATH_TEXTQALM)/%.jsonl.bz2: $(LOCAL_PATH_CANONICAL_AUDIOS)/%.stamp
+# A missing year has no stamp and would otherwise silently disappear from the job.
+MISSING_TEXTQALM_YEARS := $(foreach year,$(NEWSPAPER_YEARS),$(if $(filter %-$(year).stamp,$(LOCAL_CANONICAL_AUDIOS_STAMP_FILE_LIST)),,$(year)))
+check-textqalm-input:
+	@test -z "$(strip $(MISSING_TEXTQALM_YEARS))" || { echo "Missing audio stamps for $(NEWSPAPER) years $(MISSING_TEXTQALM_YEARS)" >&2; exit 1; }
+	@test -n "$(strip $(LOCAL_TEXTQALM_FILES))" || { echo "No synced audio years for $(NEWSPAPER)" >&2; exit 1; }
+
+
+# Always check remote provenance and issue ETag, even for a current local stamp.
+.PHONY: check-textqalm-run
+.PRECIOUS: $(LOCAL_PATH_TEXTQALM)/%.jsonl.bz2
+$(LOCAL_PATH_TEXTQALM)/%.jsonl.bz2: $(LOCAL_PATH_CANONICAL_AUDIOS)/%.stamp check-textqalm-run | check-textqalm-input
 	$(MAKE_SILENCE_RECIPE) \
 	mkdir -p $(@D) && \
 	$(PYTHON) lib/cli_textqalm.py \
@@ -56,12 +65,8 @@ $(LOCAL_PATH_TEXTQALM)/%.jsonl.bz2: $(LOCAL_PATH_CANONICAL_AUDIOS)/%.stamp
 	  --min-words $(TEXTQALM_MIN_WORDS_OPTION) \
 	  $(TEXTQALM_EXTRA_OPTION) \
 	  --log-level $(LOGGING_LEVEL) \
-	  --log-file $@.log.gz \
-	&& \
-	$(PYTHON) -m impresso_cookbook.local_to_s3 \
-	  --set-timestamp \
-	  $@        $(call LocalToS3,$@) \
-	  $@.log.gz $(call LocalToS3,$@).log.gz \
-	|| { rm -vf $@ ; exit 1 ; }
+	  --audio-stamp $< \
+	  --publish $(call LocalToS3,$@) \
+	  --log-file $@.log.gz
 
 $(call log.debug, END INCLUDE: mk/processing_textqalm.mk)

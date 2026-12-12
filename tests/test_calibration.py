@@ -1,3 +1,5 @@
+import pytest
+
 from impresso_textqa_lm.calibration import bpb_to_score, calibrate_qa
 from impresso_textqa_lm.heuristics import HeuristicMetrics
 from impresso_textqa_lm.scorer import LMScores
@@ -65,3 +67,23 @@ def test_localized_noise_and_boilerplate_flags():
     assert "asr_boilerplate" in summary.qa_flags
     assert "localized_noise" in summary.qa_flags
     assert summary.qa_band == "medium"
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), -float("inf")])
+def test_nonfinite_values_cannot_be_calibrated(value):
+    with pytest.raises(ValueError):
+        bpb_to_score(value)
+    for field in ("bpb", "bpb_max_window", "nll_mean", "nll_p90", "nll_std", "ppl"):
+        with pytest.raises(ValueError):
+            calibrate_qa(_heur(), _lm(**{field: value}))
+
+
+def test_missing_diagnostic_does_not_invalidate_document_score():
+    with pytest.raises(ValueError):
+        calibrate_qa(_heur(), _lm(num_tokens=1, num_windows=0, bpb=0.0))
+    for bpb, expected in [(0.0, 0.996), (20.0, 0.0)]:
+        summary = calibrate_qa(
+            _heur(), _lm(num_tokens=12, num_windows=0, bpb=bpb, bpb_max_window=None)
+        )
+        assert summary.qa_score == expected
+        assert summary.qa_flags == []

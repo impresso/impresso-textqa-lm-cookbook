@@ -17,23 +17,18 @@ import argparse
 import logging
 import sys
 from collections import defaultdict
-from typing import Dict, List, Optional
 
+from cli_textqalm import TextQALMProcessor, add_scoring_arguments, expand_inputs
+from impresso_cookbook import get_transport_params, setup_logging  # type: ignore
 from smart_open import open as smart_open  # type: ignore
 
-from impresso_cookbook import get_transport_params, setup_logging  # type: ignore
-
-from cli_textqalm import expand_inputs
-from impresso_textqa_lm.calibration import calibrate_qa
 from impresso_textqa_lm.canonical import iter_content_items, load_issue_metadata
-from impresso_textqa_lm.heuristics import compute_heuristics, normalize_text
-from impresso_textqa_lm.prefix import MEDIA, build_prefix
 from impresso_textqa_lm.visualize import render_html_report
 
 log = logging.getLogger(__name__)
 
 
-def parse_arguments(args: Optional[List[str]] = None) -> argparse.Namespace:
+def parse_arguments(args: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--ids", nargs="+", required=True, help="Content item ids")
     p.add_argument(
@@ -42,13 +37,8 @@ def parse_arguments(args: Optional[List[str]] = None) -> argparse.Namespace:
         help="Canonical prefix that holds SOURCE/issues and SOURCE/audios (default: %(default)s)",
     )
     p.add_argument("--output", required=True, help="HTML file to write")
-    p.add_argument("--model", default="croissantllm/CroissantLLMBase")
-    p.add_argument("--medium", default="radio", choices=MEDIA)
-    p.add_argument("--lm-lg", default="fr")
-    p.add_argument("--window-size", type=int, default=512)
-    p.add_argument("--stride", type=int, default=256)
-    p.add_argument("--device", choices=["cuda", "mps", "cpu"], default=None)
-    p.add_argument("--dtype", choices=["fp32", "fp16", "bf16"], default=None)
+    add_scoring_arguments(p)
+    p.set_defaults(heuristics_only=False, run_id=None)
     p.add_argument(
         "--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"]
     )
@@ -64,15 +54,17 @@ def split_id(ci_id: str) -> tuple[str, int]:
 
 
 def _open(path: str):
-    return smart_open(path, "r", encoding="utf-8", transport_params=get_transport_params(path))
+    return smart_open(
+        path, "r", encoding="utf-8", transport_params=get_transport_params(path)
+    )
 
 
-def load_texts(base: str, ids: List[str]) -> Dict[str, str]:
-    """Read the full text of each id, one pass per source-year."""
-    wanted: Dict[tuple, set] = defaultdict(set)
+def load_items(base: str, ids: list[str]) -> dict[str, dict]:
+    """Read merged transcripts and issue metadata, one pass per source-year."""
+    wanted: dict[tuple, set] = defaultdict(set)
     for ci_id in ids:
         wanted[split_id(ci_id)].add(ci_id)
-    texts: Dict[str, str] = {}
+    records: dict[str, dict] = {}
     for (source, year), year_ids in wanted.items():
         root = f"{base.rstrip('/')}/{source}"
         with _open(f"{root}/issues/{source}-{year}-issues.jsonl.bz2") as fh:
@@ -80,43 +72,38 @@ def load_texts(base: str, ids: List[str]) -> Dict[str, str]:
         files = expand_inputs([f"{root}/audios/{source}-{year}"])
         for item in iter_content_items(files, "audios", _open, meta):
             if item["id"] in year_ids:
-                texts[item["id"]] = item["ft"]
-    missing = [i for i in ids if i not in texts]
+                records[item["id"]] = item
+    missing = [i for i in ids if i not in records]
     if missing:
         log.warning("No text found for: %s", ", ".join(missing))
-    return texts
+    return records
 
 
-def main(args: Optional[List[str]] = None) -> None:
+def main(args: list[str] | None = None) -> None:
     o = parse_arguments(args)
     setup_logging(o.log_level, None, logger=log)
-    texts = load_texts(o.canonical_base, o.ids)
-    if not texts:
+    records = load_items(o.canonical_base, o.ids)
+    if not records:
         log.error("Nothing to report")
         sys.exit(1)
 
-    from impresso_textqa_lm.scorer import CausalLMScorer
-
-    scorer = CausalLMScorer(
-        model_id=o.model, device=o.device, dtype=o.dtype,
-        window_size=o.window_size, stride=o.stride,
-    )
+    processor = TextQALMProcessor(o)
     items = []
     for ci_id in o.ids:
-        if ci_id not in texts:
+        if ci_id not in records:
             continue
-        source, year = split_id(ci_id)
-        text = normalize_text(texts[ci_id])
-        heur = compute_heuristics(text)
-        prefix = build_prefix(o.medium, o.lm_lg, source, year)
-        lm = scorer.score(text, return_windows=True, return_tokens=True, prefix=prefix or None)
-        qa = calibrate_qa(heur, lm)
-        log.info("%s qa=%.3f (%s) bpb=%.4f", ci_id, qa.qa_score, qa.qa_band, lm.bpb)
-        items.append({
-            "ci_id": ci_id, "medium": o.medium, **qa.to_dict(),
-            "bpb": lm.bpb, "ppl": lm.ppl, "bpb_max_window": lm.bpb_max_window,
-            "windows": lm.windows, "tokens": lm.tokens,
-        })
+        record = processor.score_item(records[ci_id], diagnostics=True)
+        if record["qa_score"] is None:
+            log.info("%s skipped (%s)", ci_id, record["skip_reason"])
+        else:
+            log.info(
+                "%s qa=%.3f (%s) bpb=%.4f",
+                ci_id,
+                record["qa_score"],
+                record["qa_band"],
+                record["bpb"],
+            )
+        items.append({"ci_id": ci_id, **record})
     render_html_report(items, o.output)
     log.info("Wrote %s (%d items)", o.output, len(items))
 

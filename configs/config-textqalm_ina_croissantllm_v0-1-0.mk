@@ -3,6 +3,7 @@
 S3_BUCKET_CANONICAL ?= 112-canonical-final
 S3_PREFIX_NEWSPAPERS_TO_PROCESS_BUCKET ?= $(S3_BUCKET_CANONICAL)
 NEWSPAPER_FNMATCH ?= INA/*
+NEWSPAPERS_TO_PROCESS_FILE ?= $(BUILD_DIR)/newspapers-ina.txt
 CANONICAL_INPUT_KIND ?= audios
 
 # Default provider for item-report and single-source runs.

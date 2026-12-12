@@ -42,6 +42,8 @@ class QASummary:
 
 def bpb_to_score(bpb: float, config: CalibrationConfig = CalibrationConfig()) -> float:
     """Map bits-per-byte to a smooth [0, 1] score (higher = better)."""
+    if not math.isfinite(bpb):
+        raise ValueError("BPB must be finite")
     z = max(min(config.steepness * (bpb - config.bpb_midpoint), 30.0), -30.0)
     return 1.0 / (1.0 + math.exp(z))
 
@@ -52,6 +54,12 @@ def calibrate_qa(
     config: Optional[CalibrationConfig] = None,
 ) -> QASummary:
     """Combine LM BPB with Tier 1 anti-hallucination/repetition guards."""
+    if lm.num_tokens < 2:
+        raise ValueError("Insufficient scored tokens")
+    if not all(math.isfinite(x) for x in (lm.nll_mean, lm.nll_p90, lm.nll_std, lm.ppl)):
+        raise ValueError("Non-finite LM metrics")
+    if lm.bpb_max_window is not None and not math.isfinite(lm.bpb_max_window):
+        raise ValueError("Non-finite diagnostic BPB")
     cfg = config or CalibrationConfig()
     score = bpb_to_score(lm.bpb, cfg)
     flags: List[str] = []
@@ -68,7 +76,7 @@ def calibrate_qa(
         flags.append("asr_boilerplate")
         score *= max(0.7, 1.0 - 0.1 * heur.hallucination_count)
 
-    if lm.bpb_max_window > cfg.localized_noise_bpb:
+    if lm.bpb_max_window is not None and lm.bpb_max_window > cfg.localized_noise_bpb:
         flags.append("localized_noise")
 
     score = round(max(0.0, min(1.0, score)), 3)

@@ -59,7 +59,7 @@ def _render_timeline_svg(windows: Sequence[WindowScore], threshold: float = 1.50
         color = "#dc2626" if w.bpb > threshold else "#2563eb"
         circles.append(
             f'<circle cx="{x_pos(i):.1f}" cy="{y_pos(w.bpb):.1f}" r="3.2" fill="{color}">'
-            f"<title>Window {w.window_idx}: BPB={w.bpb:.3f}, PPL={w.ppl:.1f}</title></circle>"
+            f"<title>Window {w.window_idx} ({w.num_tokens} tokens): BPB={w.bpb:.3f}, PPL={w.ppl:.1f}</title></circle>"
         )
 
     return f"""
@@ -150,6 +150,17 @@ def render_html_report(items: Sequence[Dict[str, Any]], output_path: str | Path)
             else ci_id
         )
 
+        if qa_score is None:
+            reason = html.escape(str(item.get("skip_reason", "unknown")))
+            cards.append(
+                f'<section class="card"><h2>{title_html}</h2><p>Skipped ({reason})</p></section>'
+            )
+            continue
+
+        max_label = "n/a" if bpb_max is None else f"{bpb_max:.3f}"
+        if windows:
+            worst = max(windows, key=lambda w: w.bpb)
+            max_label += f" ({worst.num_tokens} tokens)"
         flags_html = "".join(
             f'<span class="flag-badge">{html.escape(f)}</span>' for f in qa_flags
         )
@@ -164,7 +175,7 @@ def render_html_report(items: Sequence[Dict[str, Any]], output_path: str | Path)
                 <div class="metrics">
                   <span class="pill band-{html.escape(qa_band)}">QA {qa_score:.3f} ({html.escape(qa_band)})</span>
                   <span class="metric">BPB <b>{bpb:.3f}</b></span>
-                  <span class="metric">Max win <b>{bpb_max:.3f}</b></span>
+                  <span class="metric">Max win <b>{max_label}</b></span>
                   <span class="metric">PPL <b>{ppl:.1f}</b></span>
                   {flags_html}
                 </div>

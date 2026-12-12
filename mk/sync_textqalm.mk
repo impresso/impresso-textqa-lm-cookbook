@@ -23,9 +23,9 @@ sync-textqalm: $(LOCAL_TEXTQALM_SYNC_STAMP_FILE)
 sync-output :: sync-textqalm
 sync-input :: sync-canonical
 
-clean-sync:: clean-sync-textqalm
+clean-sync-output:: clean-sync-textqalm
 clean-sync-textqalm:
-	rm -vrf $(LOCAL_TEXTQALM_SYNC_STAMP_FILE) $(LOCAL_PATH_TEXTQALM) || true
+	rm -vrf $(LOCAL_TEXTQALM_SYNC_STAMP_FILE) $(LOCAL_PATH_TEXTQALM)
 .PHONY: clean-sync-textqalm
 
 $(call log.debug, END INCLUDE: mk/sync_textqalm.mk)

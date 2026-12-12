@@ -29,25 +29,45 @@ import argparse
 import json
 import logging
 import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Iterable, List, Optional
-
-from smart_open import open as smart_open  # type: ignore
 
 from impresso_cookbook import (  # type: ignore
     extract_newspaper_id,
     extract_year,
+    get_s3_client,
     get_timestamp,
     get_transport_params,
     setup_logging,
     yield_s3_objects,
 )
+from smart_open import open as smart_open  # type: ignore
 
 from impresso_textqa_lm.calibration import calibrate_qa
 from impresso_textqa_lm.canonical import iter_content_items, load_issue_metadata
 from impresso_textqa_lm.heuristics import compute_heuristics, normalize_text
 from impresso_textqa_lm.prefix import MEDIA, build_prefix
+from impresso_textqa_lm.scorer import InsufficientEvidence
 
 log = logging.getLogger(__name__)
+
+
+def add_scoring_arguments(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--revision", help="Model and tokenizer Hub revision")
+    p.add_argument("--model", default="croissantllm/CroissantLLMBase")
+    p.add_argument("--medium", default="radio", choices=MEDIA)
+    p.add_argument(
+        "--lm-lg",
+        default="fr",
+        help="Language the LM/calibration is meant for; items whose issue lg differs are skipped.",
+    )
+    p.add_argument("--min-words", type=int, default=20)
+    p.add_argument("--window-size", type=int, default=512)
+    p.add_argument("--stride", type=int, default=256)
+    p.add_argument("--batch-size", type=int, default=8)
+    p.add_argument("--device", choices=["cuda", "mps", "cpu"], default=None)
+    p.add_argument("--dtype", choices=["fp32", "fp16", "bf16"], default=None)
 
 
 def parse_arguments(args: Optional[List[str]] = None) -> argparse.Namespace:
@@ -65,22 +85,24 @@ def parse_arguments(args: Optional[List[str]] = None) -> argparse.Namespace:
     p.add_argument("--issue-file", help="Canonical issues file for the same year (for lg/tp).")
     p.add_argument("--outfile", required=True)
     p.add_argument("--canonical-input-kind", default="audios", choices=["audios"])
-    p.add_argument("--model", default="croissantllm/CroissantLLMBase")
-    p.add_argument("--medium", default="radio", choices=MEDIA)
-    p.add_argument(
-        "--lm-lg",
-        default="fr",
-        help="Language the LM/calibration is meant for; items whose issue lg differs are skipped.",
-    )
+    p.add_argument("--publish", help="Immutable S3 output URL for the cookbook")
+    p.add_argument("--audio-stamp", help="Synced annual audio timestamp file")
     p.add_argument("--run-id", default=None, help="Provenance id written as textqa_run_id.")
-    p.add_argument("--min-words", type=int, default=20)
-    p.add_argument("--window-size", type=int, default=512)
-    p.add_argument("--stride", type=int, default=256)
-    p.add_argument("--batch-size", type=int, default=8)
-    p.add_argument("--device", choices=["cuda", "mps", "cpu"], default=None)
-    p.add_argument("--dtype", choices=["fp32", "fp16", "bf16"], default=None)
+    add_scoring_arguments(p)
     p.add_argument("--heuristics-only", action="store_true", help="Skip the LM (for tests).")
-    return p.parse_args(args)
+    o = p.parse_args(args)
+    if o.outfile.startswith("s3://"):
+        if o.publish:
+            p.error("--outfile must be local when using --publish")
+        o.publish = o.outfile
+    if o.publish:
+        if o.heuristics_only:
+            p.error("--heuristics-only is limited to local output")
+        if o.log_file and o.log_file.startswith("s3://"):
+            p.error("Use a local log file for staged publication")
+        if not (o.run_id and o.audio_stamp and o.issue_file):
+            p.error("Publishing requires --run-id, --audio-stamp and --issue-file")
+    return o
 
 
 def expand_inputs(infiles: Iterable[str]) -> List[str]:
@@ -95,7 +117,7 @@ def expand_inputs(infiles: Iterable[str]) -> List[str]:
                 if key.endswith(".jsonl.bz2")
             )
             if not found:
-                log.warning("No .jsonl.bz2 files under %s", inp)
+                raise FileNotFoundError(f"No .jsonl.bz2 files under {inp}")
             files.extend(found)
         else:
             files.append(inp)
@@ -111,11 +133,17 @@ class TextQALMProcessor:
         self.o = options
         self.ts = get_timestamp()
         self.scorer = None
-        if not options.heuristics_only:
+        self.stats = dict.fromkeys(("extracted", "scored", "empty_text", "too_short",
+                                    "other_lg", "heuristics_only", "insufficient_evidence"), 0)
+
+    def load_scorer(self):
+        options = self.o
+        if not options.heuristics_only and self.scorer is None:
             from impresso_textqa_lm.scorer import CausalLMScorer
 
             self.scorer = CausalLMScorer(
                 model_id=options.model,
+                revision=options.revision,
                 device=options.device,
                 dtype=options.dtype,
                 window_size=options.window_size,
@@ -123,14 +151,14 @@ class TextQALMProcessor:
                 batch_size=options.batch_size,
             )
             log.info("Loaded %s on %s (%s)", options.model, self.scorer.device, self.scorer.dtype)
-        self.stats = {"scored": 0, "too_short": 0, "other_lg": 0}
 
-    def score_item(self, item: dict) -> dict:
+    def score_item(self, item: dict, *, diagnostics: bool = False) -> dict:
         o = self.o
+        self.stats["extracted"] += 1
         record = {
             "id": item["id"],
             "ts": self.ts,
-            "model_id": o.model if self.scorer else None,
+            "model_id": None if o.heuristics_only else o.model,
             "textqa_run_id": o.run_id,
             "lm_lg": o.lm_lg,
             "medium": o.medium,
@@ -138,6 +166,10 @@ class TextQALMProcessor:
             "qa_band": None,
             "qa_flags": [],
         }
+        if not item["ft"].strip():
+            self.stats["empty_text"] += 1
+            record["skip_reason"] = "empty_text"
+            return record
         if item.get("lg") and o.lm_lg and item["lg"] != o.lm_lg:
             self.stats["other_lg"] += 1
             record["skip_reason"] = f"issue_lg={item['lg']}"
@@ -156,13 +188,23 @@ class TextQALMProcessor:
             self.stats["too_short"] += 1
             record["skip_reason"] = "too_short"
             return record
-        if self.scorer is None:
+        if o.heuristics_only:
+            self.stats["heuristics_only"] += 1
+            record["skip_reason"] = "heuristics_only"
             return record
+        self.load_scorer()
 
         prefix = build_prefix(
             o.medium, o.lm_lg, extract_newspaper_id(item["id"]), _year(item["id"])
         )
-        lm = self.scorer.score(text, prefix=prefix or None)
+        try:
+            lm = self.scorer.score(
+                text, prefix=prefix or None, return_windows=diagnostics, return_tokens=diagnostics
+            )
+        except InsufficientEvidence:
+            self.stats["insufficient_evidence"] += 1
+            record["skip_reason"] = "insufficient_evidence"
+            return record
         qa = calibrate_qa(heur, lm)
         record.update(
             qa_score=qa.qa_score,
@@ -175,23 +217,41 @@ class TextQALMProcessor:
             nll_p90=lm.nll_p90,
             num_tokens=lm.num_tokens,
         )
+        if diagnostics:
+            record.update(windows=lm.windows, tokens=lm.tokens)
         self.stats["scored"] += 1
         return record
 
-    def run(self) -> None:
+    def run(self, publication=None) -> None:
         o = self.o
+        files = expand_inputs(o.infile)
         issue_meta = {}
         if o.issue_file:
             with _open(o.issue_file) as fh:
                 issue_meta = load_issue_metadata(fh)
             log.info("Loaded issue metadata for %d content items", len(issue_meta))
-        files = expand_inputs(o.infile)
         log.info("Scoring %d canonical %s file(s)", len(files), o.canonical_input_kind)
-        with _open(o.outfile, "w") as out:
-            for item in iter_content_items(files, o.canonical_input_kind, _open, issue_meta):
-                out.write(json.dumps(self.score_item(item), ensure_ascii=False) + "\n")
-        for key, value in self.stats.items():
-            log.info("STATS-%s\t%d", key.upper(), value)
+        target = Path(o.outfile)
+        remote_only = o.outfile.startswith("s3://")
+        with TemporaryDirectory(dir=None if remote_only else target.parent) as tmp:
+            staged = Path(tmp) / target.name
+            with _open(str(staged), "w") as out:
+                for item in iter_content_items(files, o.canonical_input_kind, _open, issue_meta):
+                    record = self.score_item(item)
+                    if record["qa_score"] is None and not record.get("skip_reason"):
+                        raise ValueError(f"Unexplained missing score for {item['id']}")
+                    out.write(json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n")
+            for key, value in self.stats.items():
+                log.info("STATS-%s\t%d", key.upper(), value)
+            if not self.stats["extracted"]:
+                raise ValueError("No content items extracted from canonical input")
+            if publication:
+                with _open(str(staged)) as check:
+                    if sum(1 for _ in check) != self.stats["extracted"]:
+                        raise ValueError("Incomplete staged output")
+                publication.publish(staged, self.ts)
+            if not remote_only:
+                staged.replace(target)
 
 
 def _year(ci_id: str) -> Optional[int]:
@@ -203,9 +263,25 @@ def _year(ci_id: str) -> Optional[int]:
 
 def main(args: Optional[List[str]] = None) -> None:
     options = parse_arguments(args)
+    publication = None
+    if options.publish:
+        setup_logging(options.log_level, None, logger=log)
+        from textqalm_run import Publication
+
+        publication = Publication(get_s3_client(), options)
+        if publication.reusable():
+            log.info("Reusing verified %s", options.publish)
+            return
     setup_logging(options.log_level, options.log_file, logger=log)
     log.info("%s", options)
-    TextQALMProcessor(options).run()
+    TextQALMProcessor(options).run(publication)
+    if publication and options.log_file:
+        for handler in log.handlers:
+            if isinstance(handler, logging.FileHandler):
+                handler.close()
+        with open(options.log_file, "rb") as body:
+            publication.client.put_object(Bucket=publication.bucket, Key=publication.key + ".log.gz",
+                                          Body=body, IfNoneMatch="*")
 
 
 if __name__ == "__main__":

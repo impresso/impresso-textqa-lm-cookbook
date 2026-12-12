@@ -152,7 +152,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
 
     scorer = None
     if not args.heuristics_only:
-        from .scorer import CausalLMScorer
+        from .scorer import CausalLMScorer, InsufficientEvidence
 
         log.info("Loading causal LM: %s", args.model)
         scorer = CausalLMScorer(
@@ -230,12 +230,17 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             }
             if scorer is not None:
                 prefix = build_prefix(args.medium, doc.lg, doc.collection, doc.year)
-                lm_scores = scorer.score(
-                    clean_text,
-                    return_windows=bool(args.html),
-                    return_tokens=bool(args.html),
-                    prefix=prefix or None,
-                )
+                try:
+                    lm_scores = scorer.score(
+                        clean_text,
+                        return_windows=bool(args.html),
+                        return_tokens=bool(args.html),
+                        prefix=prefix or None,
+                    )
+                except InsufficientEvidence:
+                    skipped += 1
+                    log.info("Skipping %s (insufficient_evidence)", doc.ci_id)
+                    continue
                 qa_summary = calibrate_qa(heur, lm_scores)
                 record.update(qa_summary.to_dict())
                 if args.html:

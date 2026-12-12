@@ -104,7 +104,7 @@ def test_cli_textqalm_heuristics_only(tmp_path):
         "--heuristics-only", "--lm-lg", "fr", "--run-id", "test-run",
     ])
     rows = {r["id"]: r for r in map(json.loads, out.read_text().splitlines())}
-    assert rows[CI1]["num_words"] == 30 and "skip_reason" not in rows[CI1]
+    assert rows[CI1]["num_words"] == 30 and rows[CI1]["skip_reason"] == "heuristics_only"
     assert rows[CI1]["textqa_run_id"] == "test-run" and rows[CI1]["qa_score"] is None
     assert rows[CI2]["skip_reason"] == "issue_lg=de"
     assert rows["ana_media-1975-11-08-a-i0003"]["skip_reason"] == "too_short"

@@ -11,7 +11,11 @@ from typing import Dict, List
 
 from impresso_textqa_lm.heuristics import compute_heuristics, normalize_text
 from impresso_textqa_lm.io import Document, iter_documents
-from impresso_textqa_lm.scorer import CausalLMScorer
+from impresso_textqa_lm.scorer import (
+    DIAGNOSTIC_SIZE,
+    CausalLMScorer,
+    InsufficientEvidence,
+)
 
 
 def sample_by_decade(docs: List[Document], per_decade: int, seed: int) -> List[Document]:
@@ -58,7 +62,10 @@ def main() -> None:
         heur = compute_heuristics(clean)
         if heur.num_words < 20:
             continue
-        lm = scorer.score(clean, return_windows=True)
+        try:
+            lm = scorer.score(clean, return_windows=True)
+        except InsufficientEvidence:
+            continue
         doc_rows.append((doc, heur, lm))
         for w in lm.windows or []:
             if w.num_tokens >= args.min_window_tokens:
@@ -84,7 +91,7 @@ def main() -> None:
         "# Historical Radio ASR QA — Extreme Segment Report",
         "",
         f"- **Model**: `{args.model}` (device: `{scorer.device}`, dtype: `{scorer.dtype}`)",
-        f"- **Window**: `{args.window_size}` tokens (stride `{args.stride}`, min scored tokens `{args.min_window_tokens}`)",
+        f"- **Inference window**: `{args.window_size}` tokens (stride `{args.stride}`, diagnostic size {DIAGNOSTIC_SIZE}, min scored tokens `{args.min_window_tokens}`)",
         f"- **Sample**: {len(doc_rows)} transcripts ({args.per_decade}/decade, 1940–2010), {len(segments)} scored segments",
         "",
         "## Sampled Transcripts Overview",
@@ -93,9 +100,10 @@ def main() -> None:
         "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
     for doc, heur, lm in doc_rows:
+        maximum = "n/a" if lm.bpb_max_window is None else f"{lm.bpb_max_window:.4f}"
         lines.append(
             f"| `{doc.ci_id}` | {doc.decade}s | {heur.num_words} | {lm.bpb:.4f} | {lm.ppl:.2f} "
-            f"| {lm.bpb_max_window:.4f} | {heur.compression_ratio:.2f} | `{heur.hallucination_flag}` |"
+            f"| {maximum} | {heur.compression_ratio:.2f} | `{heur.hallucination_flag}` |"
         )
 
     lines += [

@@ -51,6 +51,9 @@ item-report:
 	  --lm-lg $(TEXTQALM_LM_LG_OPTION) \
 	  --window-size $(TEXTQALM_WINDOW_SIZE_OPTION) \
 	  --stride $(TEXTQALM_STRIDE_OPTION) \
+	  --min-words $(TEXTQALM_MIN_WORDS_OPTION) \
+	  --batch-size $(TEXTQALM_BATCH_SIZE_OPTION) \
+	  $(TEXTQALM_EXTRA_OPTION) \
 	  --output $(ITEM_REPORT_DIR)/$(ITEM_REPORT_NAME).html \
 	  --log-level $(LOGGING_LEVEL)
 	@echo "Report: $(ITEM_REPORT_DIR)/$(ITEM_REPORT_NAME).html"

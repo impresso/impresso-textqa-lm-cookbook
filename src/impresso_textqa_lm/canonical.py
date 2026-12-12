@@ -28,17 +28,18 @@ def extract_text_from_audio_record(audio_data: dict) -> Dict[str, str]:
         ci_id = section.get("pOf")
         if not ci_id:
             continue
+        content_items.setdefault(ci_id, "")
         tokens = [
             tok["tx"]
             for utt in section.get("u", [])
             for seg in utt.get("ss", [])
             for tok in seg.get("t", [])
-            if tok.get("tx")
+            if tok.get("tx") and tok["tx"].strip()
         ]
         if tokens:
             text = " ".join(tokens)
             content_items[ci_id] = (
-                content_items[ci_id] + " " + text if ci_id in content_items else text
+                content_items[ci_id] + " " + text if content_items[ci_id] else text
             )
     return content_items
 
