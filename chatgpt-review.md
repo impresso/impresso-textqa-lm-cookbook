@@ -2,7 +2,15 @@
 
 12 December 2026 · Review baseline `0e08c31` · Cookbook `ee5011d` · Run `textqalm-bpb-croissantllm_v0-1-0`
 
-**Sections 1, 2 and 4.1 are implemented in the working tree.** All 64 tests passed locally, including the cached Croissant tokenizer test. Calibration thresholds and penalties are unchanged. The next step is the paired comparison in Section 4.2. Section 3 and the calibration evaluation in Section 4.3 remain open.
+**Checkpoint for the annotation pause.** Sections 1, 2 and 4.1 are complete. All 64 tests passed locally, including the cached Croissant tokenizer test. Calibration thresholds and penalties are unchanged. No collection-wide reprocessing has been performed as part of this review.
+
+| Revision | What it establishes |
+|---|---|
+| `0e08c31` | Original code reviewed. Use this for the pre-fix side of a controlled comparison. |
+| `c713507` | Collection safeguards, corrected scoring, report parity and regression tests. |
+| `40cca29` | Refactored implementation with shared assessment, immutable settings and 64 passing tests. Use this for the corrected side. |
+
+**When resuming**, follow the [evaluation and annotation guide](evaluation/README.md). Section 4.2 can measure changes without human judgments. Sections 3 and 4.3 need audio review, usability ratings and corrected transcripts. The proposed sample and blank template contain no completed annotations.
 
 **Keep `v0-1-0` as the baseline.** Its archives predate the run manifest. The guarded pipeline refuses to extend that run. Set `RUN_VERSION_TEXTQALM` to a fresh version for new processing, as described in the [README](README.md#running-the-pipeline).
 
@@ -93,8 +101,11 @@ Inspect flagged passages against audio before changing the penalty. Record repea
 
 ### Refactor verification
 
-The collection CLI, item report and standalone CLI share a structured assessment result.
-Each CLI retains its own output and skip policy. Model revision resolution returns a
+The collection CLI, item report and standalone CLI share a structured [assessment result](src/impresso_textqa_lm/assessment.py).
+The canonical CLI emits explicit skips and filters by issue language. The report displays those skip reasons. The standalone CLI drops excluded items, uses the document language for context and retains its optional French spacing correction. [Assessment tests](tests/test_assessment.py) cover these differences and model loading before opening standalone output.
+
+The [scorer](src/impresso_textqa_lm/scorer.py) separates target encoding, inference window planning, batched loss computation and summary statistics. Window coverage and aggregation can be checked without loading weights.
+Model revision resolution returns a
 frozen configuration, and the manifest now hashes `assessment.py`. This requires a
 new run version for publication.
 

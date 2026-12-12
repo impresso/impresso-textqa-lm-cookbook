@@ -2,6 +2,17 @@
 
 Reference-free quality assessment (QA) for **ASR** and **VLM** text outputs using **1-pass causal LM perplexity (bits-per-byte)**, structural anti-hallucination heuristics, and interactive HTML heatmaps—tailored for **French historical radio (1940–2010)**.
 
+## Evaluation status
+
+The [review and implementation record](chatgpt-review.md) covers collection safeguards,
+scoring fixes and regression checks. The score ranks linguistic predictability.
+Its relationship to transcription accuracy and human usability still needs validation.
+
+The [evaluation guide](evaluation/README.md) explains how to resume the paired
+comparison and how to record audio-based judgments in the
+[blank annotation sheet](evaluation/annotation-template.tsv). Annotations can be
+collected incrementally. The paired comparison can run independently.
+
 ## Why Perplexity (BPB) Instead of Lexicon Coverage?
 
 Unlike OCR, ASR and VLM outputs almost always consist of valid dictionary words, so unigram Bloom-filter coverage stays near `1.0` even when text is phonetically drifted, syntactically broken, or hallucinated (e.g., foreign-language audio or singing forced through French ASR).
